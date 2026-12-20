@@ -2,6 +2,7 @@
 extern crate std;
 
 mod group;
+mod slots;
 
 use crate::{CommonFund, CommonFundClient, GroupParams, Mode};
 use soroban_sdk::{
@@ -51,6 +52,27 @@ impl<'a> Setup<'a> {
             self.usdc_admin.mint(&user, &balance);
         }
         user
+    }
+
+    /// `n` kişilik grup kurar, herkes katılır; sıra seçilmez.
+    pub fn form_group(&self, params: &GroupParams) -> (u32, std::vec::Vec<Address>) {
+        let members: std::vec::Vec<Address> = (0..params.max_members)
+            .map(|_| self.user(10_000 * UNIT))
+            .collect();
+        let id = self.client.create_group(&members[0], params);
+        for m in &members[1..] {
+            self.client.join(&id, m);
+        }
+        (id, members)
+    }
+
+    /// Grubu kurar ve i. üyeye i. sırayı verir; döngü başlar.
+    pub fn start_group(&self, params: &GroupParams) -> (u32, std::vec::Vec<Address>) {
+        let (id, members) = self.form_group(params);
+        for (i, m) in members.iter().enumerate() {
+            self.client.choose_slot(&id, m, &(i as u32));
+        }
+        (id, members)
     }
 
     /// Dokümandaki örneğe benzeyen standart parametreler: 1. sıra %4,

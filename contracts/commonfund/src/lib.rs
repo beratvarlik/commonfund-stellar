@@ -5,6 +5,7 @@
 //! sonra değiştirilemez.
 #![no_std]
 
+mod economics;
 mod events;
 mod storage;
 mod types;
@@ -71,6 +72,55 @@ impl CommonFund {
     }
 
     // ------------------------------------------------------------------
+    // Sıra seçimi
+    // ------------------------------------------------------------------
+
+    /// Üye potu almak istediği sırayı (0 = ilk tur) seçer ya da seçimini
+    /// değiştirir. Aynı sırayı birden fazla üye isteyebilir; bütün üyeler
+    /// katılıp her sıranın tek sahibi olduğunda döngü kendiliğinden başlar.
+    pub fn choose_slot(env: Env, group_id: u32, member: Address, slot: u32) -> Result<(), Error> {
+        member.require_auth();
+        let mut group = storage::group(&env, group_id)?;
+        if group.status != Status::Forming {
+            return Err(Error::NotForming);
+        }
+        let mut m = storage::member(&env, group_id, &member)?;
+        if slot >= group.params.max_members {
+            return Err(Error::InvalidSlot);
+        }
+        if m.slot == slot {
+            return Ok(());
+        }
+
+        if m.slot == NO_SLOT {
+            group.chosen_count += 1;
+        } else {
+            let mut old = storage::slot_claims(&env, group_id, m.slot);
+            if let Some(i) = old.first_index_of(&member) {
+                old.remove(i);
+            }
+            storage::set_slot_claims(&env, group_id, m.slot, &old);
+        }
+        let mut claims = storage::slot_claims(&env, group_id, slot);
+        claims.push_back(member.clone());
+        storage::set_slot_claims(&env, group_id, slot, &claims);
+
+        m.slot = slot;
+        storage::set_member(&env, group_id, &member, &m);
+        events::SlotChosen {
+            group_id,
+            member,
+            slot,
+        }
+        .publish(&env);
+
+        try_start(&env, group_id, &mut group);
+        storage::set_group(&env, group_id, &group);
+        storage::bump_group(&env, group_id, &group);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
     // Okuma
     // ------------------------------------------------------------------
 
@@ -80,6 +130,36 @@ impl CommonFund {
 
     pub fn member(env: Env, group_id: u32, addr: Address) -> Result<Member, Error> {
         storage::member(&env, group_id, &addr)
+    }
+
+    /// Bir sırayı isteyen üyeler (döngü başlamadan önce çakışmaları gösterir).
+    pub fn slot_claims(env: Env, group_id: u32, slot: u32) -> Result<Vec<Address>, Error> {
+        storage::group(&env, group_id)?;
+        Ok(storage::slot_claims(&env, group_id, slot))
+    }
+
+    /// Döngü başladıktan sonra sıranın kesin sahibi.
+    pub fn slot_owner(env: Env, group_id: u32, slot: u32) -> Result<Option<Address>, Error> {
+        storage::group(&env, group_id)?;
+        Ok(storage::slot_owner(&env, group_id, slot))
+    }
+
+    /// Sıranın ücreti, net potu, kalan borcu ve tahmini kazancı.
+    pub fn quote(env: Env, group_id: u32, slot: u32) -> Result<SlotQuote, Error> {
+        let p = storage::group(&env, group_id)?.params;
+        if slot >= p.max_members {
+            return Err(Error::InvalidSlot);
+        }
+        let pot = economics::pot(&p);
+        let fee = economics::slot_fee(&p, slot);
+        Ok(SlotQuote {
+            slot,
+            pot,
+            fee,
+            net_payout: pot - fee,
+            remaining_debt: economics::remaining_debt(&p, slot),
+            expected_reward: economics::expected_reward(&p, slot),
+        })
     }
 }
 
@@ -165,4 +245,33 @@ fn add_member(env: &Env, id: u32, mut group: Group, addr: &Address) -> Result<()
     }
     .publish(env);
     Ok(())
+}
+
+/// Bütün koltuklar dolmuş, herkes sıra seçmiş ve her sıranın tek talibi varsa
+/// sıra sahiplerini kesinleştirir ve döngüyü başlatır.
+fn try_start(env: &Env, id: u32, group: &mut Group) {
+    let n = group.params.max_members;
+    if group.members.len() != n || group.chosen_count != n {
+        return;
+    }
+    let mut owners = Vec::new(env);
+    for slot in 0..n {
+        let claims = storage::slot_claims(env, id, slot);
+        if claims.len() != 1 {
+            // Çakışma var: sıralar commit-reveal kurasıyla çözülecek (Faz 3).
+            return;
+        }
+        owners.push_back(claims.get_unchecked(0));
+    }
+    for (slot, owner) in owners.iter().enumerate() {
+        storage::set_slot_owner(env, id, slot as u32, &owner);
+    }
+    group.status = Status::Active;
+    group.start_ts = env.ledger().timestamp();
+    group.round = 0;
+    events::CycleStarted {
+        group_id: id,
+        start_ts: group.start_ts,
+    }
+    .publish(env);
 }

@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, Env};
+use soroban_sdk::{contracttype, Address, Env, Vec};
 
 use crate::types::{Error, Group, Member};
 
@@ -98,4 +98,29 @@ pub fn set_member(env: &Env, id: u32, addr: &Address, member: &Member) {
     env.storage()
         .persistent()
         .set(&DataKey::Member(id, addr.clone()), member);
+}
+
+pub fn slot_claims(env: &Env, id: u32, slot: u32) -> Vec<Address> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::SlotClaims(id, slot))
+        .unwrap_or(Vec::new(env))
+}
+
+pub fn set_slot_claims(env: &Env, id: u32, slot: u32, claims: &Vec<Address>) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::SlotClaims(id, slot), claims);
+}
+
+pub fn slot_owner(env: &Env, id: u32, slot: u32) -> Option<Address> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::SlotOwner(id, slot))
+}
+
+pub fn set_slot_owner(env: &Env, id: u32, slot: u32, owner: &Address) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::SlotOwner(id, slot), owner);
 }

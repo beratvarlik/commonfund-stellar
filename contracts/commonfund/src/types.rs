@@ -98,3 +98,20 @@ pub struct Member {
     pub paid_rounds: u32,
     pub has_won: bool,
 }
+
+/// Bir sıranın ekonomisi: "Potu ne zaman almak istiyorsun?" ekranı bunu gösterir.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlotQuote {
+    pub slot: u32,
+    /// Brüt pot (üye sayısı × taksit).
+    pub pot: i128,
+    /// Pot alınırken kesilecek ücret ya da hizmet bedeli.
+    pub fee: i128,
+    /// Üyenin cüzdanına geçecek net tutar (`pot - fee`).
+    pub net_payout: i128,
+    /// Pot alındıktan sonra kalan borç; gereken güvencenin tabanı.
+    pub remaining_debt: i128,
+    /// Döngü sonunda ücret havuzundan bu sıraya düşecek pay.
+    pub expected_reward: i128,
+}
