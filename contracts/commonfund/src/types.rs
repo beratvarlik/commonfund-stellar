@@ -115,6 +115,12 @@ pub struct Group {
     /// Potu almamış temerrütçülerin taksitleri için likit tampondan
     /// kullanılan tutar; onların potundan geri alınır.
     pub buffer_used: i128,
+    /// Güvenceler vault'ta (Blend) mı tutuluyor? Standart mod + vault varsa.
+    pub uses_vault: bool,
+    /// Vault'a yatırılmış güvence anaparası.
+    pub vault_principal: i128,
+    /// Vault getirisi; döngü sonunda güvence sahiplerine zaman ağırlıklı dağılır.
+    pub yield_pool: i128,
 }
 
 #[contracttype]
@@ -139,6 +145,18 @@ pub struct Member {
     pub missed: u32,
     /// Tampondan karşılanan, potundan düşülecek borç.
     pub arrears: i128,
+    /// Kendi kasası + bekletilen pay × süre birikimi (getiri payı için).
+    pub col_ps: i128,
+    pub col_ts: u64,
+}
+
+/// Kefillik pozisyonu: tutar ve tutar × süre birikimi.
+#[contracttype]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GuaranteePos {
+    pub amount: i128,
+    pub ps: i128,
+    pub ts: u64,
 }
 
 /// Bir üyenin güvence durumu. Kural: potu almışsa `total >= required`.

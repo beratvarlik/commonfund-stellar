@@ -1,6 +1,6 @@
 use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 
-use crate::types::{Error, Group, Member};
+use crate::types::{Error, Group, GuaranteePos, Member};
 
 /// Ledger kapanış süresi ~5 sn → 1 gün ≈ 17 280 ledger.
 pub const DAY_IN_LEDGERS: u32 = 17_280;
@@ -12,6 +12,8 @@ pub const TTL_EXTEND_TO: u32 = 60 * DAY_IN_LEDGERS;
 pub enum DataKey {
     /// Kabul edilen tek token (USDC). Instance storage.
     Usdc,
+    /// Güvencelerin yatırıldığı vault (Blend adaptörü). Instance storage.
+    Vault,
     /// Son verilen grup kimliği. Instance storage.
     GroupCount,
     /// Grup durumu. Persistent.
@@ -73,6 +75,16 @@ pub fn set_usdc(env: &Env, usdc: &Address) {
     env.storage().instance().set(&DataKey::Usdc, usdc);
 }
 
+pub fn set_vault(env: &Env, vault: &Option<Address>) {
+    if let Some(v) = vault {
+        env.storage().instance().set(&DataKey::Vault, v);
+    }
+}
+
+pub fn vault(env: &Env) -> Option<Address> {
+    env.storage().instance().get(&DataKey::Vault)
+}
+
 pub fn usdc(env: &Env) -> Address {
     env.storage().instance().get(&DataKey::Usdc).unwrap()
 }
@@ -112,10 +124,17 @@ pub fn has_member(env: &Env, id: u32, addr: &Address) -> bool {
         .has(&DataKey::Member(id, addr.clone()))
 }
 
+/// Üyeyi yazar; kendi kasası + bekletilen pay × süre birikimini, saklı
+/// önceki duruma göre günceller.
 pub fn set_member(env: &Env, id: u32, addr: &Address, member: &Member) {
-    env.storage()
-        .persistent()
-        .set(&DataKey::Member(id, addr.clone()), member);
+    let key = DataKey::Member(id, addr.clone());
+    let now = env.ledger().timestamp();
+    let mut m = member.clone();
+    if let Some(old) = env.storage().persistent().get::<_, Member>(&key) {
+        m.col_ps = old.col_ps + (old.own_collateral + old.withheld) * (now - old.col_ts) as i128;
+    }
+    m.col_ts = now;
+    env.storage().persistent().set(&key, &m);
 }
 
 pub fn slot_claims(env: &Env, id: u32, slot: u32) -> Vec<Address> {
@@ -143,20 +162,33 @@ pub fn set_slot_owner(env: &Env, id: u32, slot: u32, owner: &Address) {
         .set(&DataKey::SlotOwner(id, slot), owner);
 }
 
-pub fn guarantee(env: &Env, id: u32, borrower: &Address, guarantor: &Address) -> i128 {
+pub fn guarantee_pos(env: &Env, id: u32, borrower: &Address, guarantor: &Address) -> GuaranteePos {
     env.storage()
         .persistent()
         .get(&DataKey::Guarantee(id, borrower.clone(), guarantor.clone()))
-        .unwrap_or(0)
+        .unwrap_or_default()
 }
 
+pub fn guarantee(env: &Env, id: u32, borrower: &Address, guarantor: &Address) -> i128 {
+    guarantee_pos(env, id, borrower, guarantor).amount
+}
+
+/// Kefillik tutarını yazar ve tutar × süre birikimini günceller. Tutar
+/// sıfırlanınca kayıt (ve biriken getiri hakkı) silinir.
 pub fn set_guarantee(env: &Env, id: u32, borrower: &Address, guarantor: &Address, amount: i128) {
     let key = DataKey::Guarantee(id, borrower.clone(), guarantor.clone());
     if amount == 0 {
         env.storage().persistent().remove(&key);
-    } else {
-        env.storage().persistent().set(&key, &amount);
+        return;
     }
+    let now = env.ledger().timestamp();
+    let old = guarantee_pos(env, id, borrower, guarantor);
+    let pos = GuaranteePos {
+        amount,
+        ps: old.ps + old.amount * (now - old.ts) as i128,
+        ts: now,
+    };
+    env.storage().persistent().set(&key, &pos);
 }
 
 pub fn guarantee_total(env: &Env, addr: &Address) -> i128 {

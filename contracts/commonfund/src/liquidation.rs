@@ -126,7 +126,7 @@ pub fn liquidate(
     // edilemeyen ceza düşer.
     let mut want = p.installment * PENALTY_BPS / BPS_DENOMINATOR;
     let mut penalty = take(&mut m.deposit, &mut want);
-    let mut spare = collateral::excess(&p, &m);
+    let mut spare = collateral::excess(group, &m);
     let mut from_own = m.own_collateral.min(spare).min(want);
     m.own_collateral -= from_own;
     spare -= from_own;
@@ -135,7 +135,7 @@ pub fn liquidate(
     m.withheld -= from_withheld;
     from_own += from_withheld;
     penalty += from_own;
-    collateral::assert_rule(&p, &m);
+    collateral::assert_rule(group, &m);
     storage::set_member(env, id, addr, &m);
 
     let reward = penalty * LIQUIDATOR_REWARD_BPS / BPS_DENOMINATOR;

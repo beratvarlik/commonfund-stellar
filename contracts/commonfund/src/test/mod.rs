@@ -8,8 +8,11 @@ mod group;
 mod guarantee;
 mod liquidation;
 mod lottery;
+#[path = "../../../mock-vault/src/contract.rs"]
+mod mock_vault;
 mod rounds;
 mod slots;
+mod vault;
 
 use crate::{CommonFund, CommonFundClient, GroupParams, Mode};
 use soroban_sdk::{
@@ -29,10 +32,21 @@ pub struct Setup<'a> {
     pub usdc: TokenClient<'a>,
     pub usdc_admin: StellarAssetClient<'a>,
     pub client: CommonFundClient<'a>,
+    pub vault: Option<Address>,
 }
 
 impl<'a> Setup<'a> {
     pub fn new() -> Self {
+        Self::build(None)
+    }
+
+    /// Güvenceleri `apy_bps` yıllık getirili MockVault'ta tutan kurulum.
+    /// Vault'a getiri ödemesi için 1 000 000 USDC rezerv yatırılır.
+    pub fn with_vault(apy_bps: u32) -> Self {
+        Self::build(Some(apy_bps))
+    }
+
+    fn build(vault_apy: Option<u32>) -> Self {
         let env = Env::default();
         env.mock_all_auths();
 
@@ -41,7 +55,12 @@ impl<'a> Setup<'a> {
         let usdc = TokenClient::new(&env, &sac.address());
         let usdc_admin = StellarAssetClient::new(&env, &sac.address());
 
-        let contract_id = env.register(CommonFund, (sac.address(),));
+        let vault = vault_apy.map(|apy| {
+            let id = env.register(mock_vault::MockVault, (sac.address(), apy));
+            usdc_admin.mint(&id, &(1_000_000 * UNIT));
+            id
+        });
+        let contract_id = env.register(CommonFund, (sac.address(), vault.clone()));
         let client = CommonFundClient::new(&env, &contract_id);
 
         Setup {
@@ -49,6 +68,7 @@ impl<'a> Setup<'a> {
             usdc,
             usdc_admin,
             client,
+            vault,
         }
     }
 
