@@ -1,0 +1,100 @@
+use soroban_sdk::{contracterror, contracttype, Address, Vec};
+
+/// Bir grupta olabilecek en fazla üye (= sıra = tur) sayısı.
+pub const MAX_MEMBERS: u32 = 20;
+/// Bir sıranın ödeyebileceği en yüksek erken alım ücreti (%20).
+pub const MAX_FEE_BPS: u32 = 2_000;
+pub const BPS_DENOMINATOR: i128 = 10_000;
+/// Henüz sıra seçmemiş üye.
+pub const NO_SLOT: u32 = u32::MAX;
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum Error {
+    GroupNotFound = 1,
+    InvalidParams = 2,
+    AlreadyMember = 3,
+    GroupFull = 4,
+    NotMember = 5,
+    InvalidSlot = 6,
+    NotForming = 7,
+    NotActive = 8,
+    AlreadyPaid = 9,
+    RoundNotFunded = 10,
+    CycleNotFinished = 11,
+}
+
+/// Grubun ekonomik modu; kurulurken seçilir, değiştirilemez.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    /// Sıraya göre ücret (`fee_bps`), ücretler `reward_weights` oranında dağılır.
+    Standard,
+    /// Ücret yok; her pottan sabit `service_fee` kesilir, üyelere eşit dağılır.
+    InterestFree,
+}
+
+/// Grubun yaşam döngüsü.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// Üyeler katılıyor ve sıra seçiyor.
+    Forming,
+    /// Döngü sürüyor: taksitler ödeniyor, pot sırayla dağıtılıyor.
+    Active,
+    /// Bütün turlar bitti, depozitolar ve ücret havuzu dağıtıldı.
+    Completed,
+}
+
+/// `create_group` ile verilen, sonradan değiştirilemeyen parametreler.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroupParams {
+    /// Her turda her üyenin ödediği taksit (USDC, 7 ondalık).
+    pub installment: i128,
+    /// Üye sayısı; aynı zamanda sıra ve tur sayısı.
+    pub max_members: u32,
+    /// Bir dönemin (turun) uzunluğu, saniye.
+    pub period_secs: u64,
+    /// Son ödeme tarihinden sonra tanınan ek süre, saniye.
+    pub grace_secs: u64,
+    pub mode: Mode,
+    /// Sıra başına erken alım ücreti (baz puan, pottan kesilir). Uzunluk = `max_members`.
+    pub fee_bps: Vec<u32>,
+    /// Ücret havuzunun sıralara dağılım ağırlıkları. Uzunluk = `max_members`.
+    pub reward_weights: Vec<u32>,
+    /// Faizsiz modda her pottan kesilen sabit hizmet bedeli.
+    pub service_fee: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Group {
+    pub params: GroupParams,
+    pub creator: Address,
+    pub status: Status,
+    pub members: Vec<Address>,
+    /// Sıra seçmiş üye sayısı.
+    pub chosen_count: u32,
+    /// Döngünün başladığı an (Forming iken 0).
+    pub start_ts: u64,
+    /// Şu anki tur (0'dan başlar). `max_members` olduğunda bütün potlar dağıtılmıştır.
+    pub round: u32,
+    /// Bu turda taksitini ödemiş üye sayısı.
+    pub paid_this_round: u32,
+    /// Toplanan ücret / hizmet bedeli; döngü sonunda dağıtılır.
+    pub fee_pool: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Member {
+    /// Katılım depozitosu (1 taksit). Vault'a gitmez, likit tampon olarak kalır.
+    pub deposit: i128,
+    /// Seçilen sıra; seçilmediyse `NO_SLOT`.
+    pub slot: u32,
+    /// Ödenmiş taksit sayısı.
+    pub paid_rounds: u32,
+    pub has_won: bool,
+}

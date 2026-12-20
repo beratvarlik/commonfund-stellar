@@ -1,12 +1,20 @@
 //! Kontrat testleri için ortak kurulum.
 extern crate std;
 
-use crate::{CommonFund, CommonFundClient};
+mod group;
+
+use crate::{CommonFund, CommonFundClient, GroupParams, Mode};
 use soroban_sdk::{
     testutils::Address as _,
     token::{StellarAssetClient, TokenClient},
-    Address, Env,
+    Address, Env, Vec,
 };
+
+/// USDC 7 ondalıklıdır.
+pub const UNIT: i128 = 10_000_000;
+pub const INSTALLMENT: i128 = 100 * UNIT;
+pub const PERIOD: u64 = 60;
+pub const GRACE: u64 = 30;
 
 pub struct Setup<'a> {
     pub env: Env,
@@ -43,6 +51,54 @@ impl<'a> Setup<'a> {
             self.usdc_admin.mint(&user, &balance);
         }
         user
+    }
+
+    /// Dokümandaki örneğe benzeyen standart parametreler: 1. sıra %4,
+    /// (n ≥ 4 ise) 2. sıra %2 öder; ücretler son iki sıraya 1:2 dağılır.
+    pub fn params(&self, n: u32) -> GroupParams {
+        let mut fee_bps = Vec::new(&self.env);
+        let mut reward_weights = Vec::new(&self.env);
+        for i in 0..n {
+            fee_bps.push_back(match i {
+                0 => 400,
+                1 if n >= 4 => 200,
+                _ => 0,
+            });
+            reward_weights.push_back(if i == n - 1 {
+                2
+            } else if i == n - 2 && n >= 4 {
+                1
+            } else {
+                0
+            });
+        }
+        GroupParams {
+            installment: INSTALLMENT,
+            max_members: n,
+            period_secs: PERIOD,
+            grace_secs: GRACE,
+            mode: Mode::Standard,
+            fee_bps,
+            reward_weights,
+            service_fee: 0,
+        }
+    }
+
+    pub fn interest_free_params(&self, n: u32, service_fee: i128) -> GroupParams {
+        let mut zeros = Vec::new(&self.env);
+        for _ in 0..n {
+            zeros.push_back(0u32);
+        }
+        GroupParams {
+            installment: INSTALLMENT,
+            max_members: n,
+            period_secs: PERIOD,
+            grace_secs: GRACE,
+            mode: Mode::InterestFree,
+            fee_bps: zeros.clone(),
+            reward_weights: zeros,
+            service_fee,
+        }
     }
 }
 
