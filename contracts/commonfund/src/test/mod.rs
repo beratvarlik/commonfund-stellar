@@ -3,6 +3,7 @@ extern crate std;
 
 mod collateral;
 mod complete;
+mod default;
 mod group;
 mod guarantee;
 mod liquidation;
