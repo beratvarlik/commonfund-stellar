@@ -32,7 +32,7 @@ fn weight_sum(p: &GroupParams) -> i128 {
 
 /// `slot` sırasının döngü sonunda ücret havuzundan alacağı pay. Standart modda
 /// `reward_weights` oranında, faizsiz modda eşit bölünür. Yuvarlama artığı son
-/// pay sahibine gider (bkz. `reward_shares`).
+/// pay sahibine gider (bkz. `complete_cycle`).
 pub fn expected_reward(p: &GroupParams, slot: u32) -> i128 {
     reward_share(p, total_fees(p), slot)
 }
@@ -49,5 +49,13 @@ pub fn reward_share(p: &GroupParams, pool: i128, slot: u32) -> i128 {
             }
         }
         Mode::InterestFree => pool / p.max_members as i128,
+    }
+}
+
+/// Sıra ücret havuzundan pay alıyor mu?
+pub fn receives_reward(p: &GroupParams, slot: u32) -> bool {
+    match p.mode {
+        Mode::Standard => p.reward_weights.get_unchecked(slot) > 0,
+        Mode::InterestFree => true,
     }
 }

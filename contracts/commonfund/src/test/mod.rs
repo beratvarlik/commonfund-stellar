@@ -1,6 +1,7 @@
 //! Kontrat testleri için ortak kurulum.
 extern crate std;
 
+mod complete;
 mod group;
 mod rounds;
 mod slots;

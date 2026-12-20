@@ -49,3 +49,19 @@ pub struct PotPaid {
     pub payout: i128,
     pub fee: i128,
 }
+
+#[contractevent]
+pub struct Settled {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+    pub reward: i128,
+    pub refund: i128,
+}
+
+#[contractevent]
+pub struct CycleCompleted {
+    #[topic]
+    pub group_id: u32,
+    pub fee_pool: i128,
+}

@@ -197,6 +197,70 @@ impl CommonFund {
         Ok(())
     }
 
+    /// Bütün potlar dağıtıldıktan sonra döngüyü kapatır: ücret havuzunu
+    /// sıralara dağıtır ve katılım depozitolarını iade eder. Herkes çağırabilir.
+    pub fn complete_cycle(env: Env, group_id: u32) -> Result<(), Error> {
+        let mut group = storage::group(&env, group_id)?;
+        if group.status != Status::Active {
+            return Err(Error::NotActive);
+        }
+        let n = group.params.max_members;
+        if group.round < n {
+            return Err(Error::CycleNotFinished);
+        }
+
+        let pool = group.fee_pool;
+        let mut shares = Vec::new(&env);
+        let mut distributed: i128 = 0;
+        let mut dust_slot = 0;
+        for slot in 0..n {
+            let share = economics::reward_share(&group.params, pool, slot);
+            if economics::receives_reward(&group.params, slot) {
+                dust_slot = slot;
+            }
+            distributed += share;
+            shares.push_back(share);
+        }
+        // Yuvarlama artığı son pay sahibine gider; havuzda para kalmaz.
+        if pool > 0 {
+            let last = shares.get_unchecked(dust_slot);
+            shares.set(dust_slot, last + pool - distributed);
+        }
+
+        group.status = Status::Completed;
+        group.fee_pool = 0;
+        storage::set_group(&env, group_id, &group);
+
+        let token = token::TokenClient::new(&env, &storage::usdc(&env));
+        for slot in 0..n {
+            let owner = storage::slot_owner(&env, group_id, slot).unwrap();
+            let mut m = storage::member(&env, group_id, &owner)?;
+            let reward = shares.get_unchecked(slot);
+            let refund = m.deposit;
+            m.deposit = 0;
+            storage::set_member(&env, group_id, &owner, &m);
+
+            let amount = reward + refund;
+            if amount > 0 {
+                token.transfer(&env.current_contract_address(), &owner, &amount);
+            }
+            events::Settled {
+                group_id,
+                member: owner,
+                reward,
+                refund,
+            }
+            .publish(&env);
+        }
+        storage::bump_group(&env, group_id, &group);
+        events::CycleCompleted {
+            group_id,
+            fee_pool: pool,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     // ------------------------------------------------------------------
     // Okuma
     // ------------------------------------------------------------------
