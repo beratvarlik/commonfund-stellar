@@ -81,12 +81,14 @@ fn draw_pays_slot_owner_minus_fee() {
     pay_all(&s, id, &m);
     s.client.draw(&id);
 
-    // Pot 300, 0. sıra %4 → 12 ücret.
+    // Pot 300, 0. sıra %4 → 12 ücret. Güvence yok: kalan borç 200 pottan
+    // bekletilir, cüzdana 88 geçer.
     let after_deposit_and_installment = START_BALANCE - 2 * INSTALLMENT;
     assert_eq!(
         s.usdc.balance(&m[2]),
-        after_deposit_and_installment + 288 * UNIT
+        after_deposit_and_installment + 88 * UNIT
     );
+    assert_eq!(s.client.member(&id, &m[2]).withheld, 200 * UNIT);
     assert!(s.client.member(&id, &m[2]).has_won);
     assert!(!s.client.member(&id, &m[0]).has_won);
 

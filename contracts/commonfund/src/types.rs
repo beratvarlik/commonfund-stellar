@@ -23,6 +23,8 @@ pub enum Error {
     AlreadyPaid = 9,
     RoundNotFunded = 10,
     CycleNotFinished = 11,
+    InsufficientCollateral = 12,
+    InvalidAmount = 13,
 }
 
 /// Grubun ekonomik modu; kurulurken seçilir, değiştirilemez.
@@ -97,6 +99,24 @@ pub struct Member {
     /// Ödenmiş taksit sayısı.
     pub paid_rounds: u32,
     pub has_won: bool,
+    /// Üyenin kendi güvence kasası.
+    pub own_collateral: i128,
+    /// Başka adreslerin bu üye için kilitlediği güvencelerin toplamı.
+    pub guaranteed: i128,
+    /// Pottan bekletilen pay; her taksitle serbest kalır.
+    pub withheld: i128,
+}
+
+/// Bir üyenin güvence durumu. Kural: potu almışsa `total >= required`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Coverage {
+    pub own: i128,
+    pub guaranteed: i128,
+    pub withheld: i128,
+    pub total: i128,
+    /// Kalan borç: potu almış üyenin ödemesi gereken taksitlerin toplamı.
+    pub required: i128,
 }
 
 /// Bir sıranın ekonomisi: "Potu ne zaman almak istiyorsun?" ekranı bunu gösterir.

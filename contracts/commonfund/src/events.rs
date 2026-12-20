@@ -48,6 +48,8 @@ pub struct PotPaid {
     pub winner: Address,
     pub payout: i128,
     pub fee: i128,
+    /// Pottan güvence olarak bekletilen kısım.
+    pub withheld: i128,
 }
 
 #[contractevent]
@@ -64,4 +66,20 @@ pub struct CycleCompleted {
     #[topic]
     pub group_id: u32,
     pub fee_pool: i128,
+}
+
+#[contractevent]
+pub struct CollateralDeposited {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct CollateralWithdrawn {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+    pub amount: i128,
 }

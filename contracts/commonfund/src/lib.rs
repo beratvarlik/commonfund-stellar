@@ -5,6 +5,7 @@
 //! sonra değiştirilemez.
 #![no_std]
 
+mod collateral;
 mod economics;
 mod events;
 mod storage;
@@ -142,6 +143,17 @@ impl CommonFund {
         m.paid_rounds += 1;
         group.paid_this_round += 1;
 
+        // Kalan borç azaldı: fazla kalan bekletilen pay üyeye döner.
+        let released = collateral::release_withheld(&group.params, &mut m);
+        if released > 0 {
+            token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
+                &env.current_contract_address(),
+                &member,
+                &released,
+            );
+        }
+        collateral::assert_rule(&group.params, &m);
+
         storage::set_member(&env, group_id, &member, &m);
         storage::set_group(&env, group_id, &group);
         storage::bump_group(&env, group_id, &group);
@@ -171,8 +183,17 @@ impl CommonFund {
         let fee = economics::slot_fee(&group.params, round);
         let payout = pot - fee;
 
+        // Kalan borç kuralı: kendi kasası + kefiller yetmezse eksik kısım
+        // pottan bekletilir.
         let mut w = storage::member(&env, group_id, &winner)?;
         w.has_won = true;
+        let shortfall = collateral::required(&group.params, &w) - collateral::total(&w);
+        let withheld = shortfall.clamp(0, payout);
+        w.withheld += withheld;
+        if collateral::total(&w) < collateral::required(&group.params, &w) {
+            return Err(Error::InsufficientCollateral);
+        }
+        collateral::assert_rule(&group.params, &w);
         storage::set_member(&env, group_id, &winner, &w);
 
         group.fee_pool += fee;
@@ -184,7 +205,7 @@ impl CommonFund {
         token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
             &env.current_contract_address(),
             &winner,
-            &payout,
+            &(payout - withheld),
         );
         events::PotPaid {
             group_id,
@@ -192,6 +213,7 @@ impl CommonFund {
             winner,
             payout,
             fee,
+            withheld,
         }
         .publish(&env);
         Ok(())
@@ -236,8 +258,11 @@ impl CommonFund {
             let owner = storage::slot_owner(&env, group_id, slot).unwrap();
             let mut m = storage::member(&env, group_id, &owner)?;
             let reward = shares.get_unchecked(slot);
-            let refund = m.deposit;
+            // Depozito ve kalan güvence (kendi kasası + bekletilen pay) döner.
+            let refund = m.deposit + m.own_collateral + m.withheld;
             m.deposit = 0;
+            m.own_collateral = 0;
+            m.withheld = 0;
             storage::set_member(&env, group_id, &owner, &m);
 
             let amount = reward + refund;
@@ -262,6 +287,81 @@ impl CommonFund {
     }
 
     // ------------------------------------------------------------------
+    // Güvence kasası
+    // ------------------------------------------------------------------
+
+    /// Üye kendi güvence kasasına USDC yatırır.
+    pub fn deposit_collateral(
+        env: Env,
+        group_id: u32,
+        member: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        member.require_auth();
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let group = storage::group(&env, group_id)?;
+        if group.status == Status::Completed {
+            return Err(Error::NotActive);
+        }
+        let mut m = storage::member(&env, group_id, &member)?;
+        let token = token::TokenClient::new(&env, &storage::usdc(&env));
+        token.transfer(&member, env.current_contract_address(), &amount);
+        m.own_collateral += amount;
+
+        // Kendi kasası bekletilen payın yerini alabilir.
+        let released = collateral::release_withheld(&group.params, &mut m);
+        if released > 0 {
+            token.transfer(&env.current_contract_address(), &member, &released);
+        }
+        collateral::assert_rule(&group.params, &m);
+        storage::set_member(&env, group_id, &member, &m);
+        storage::bump_group(&env, group_id, &group);
+        events::CollateralDeposited {
+            group_id,
+            member,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Üye kendi kasasından, kalan borç kuralını bozmayacak kadarını çeker.
+    pub fn withdraw_collateral(
+        env: Env,
+        group_id: u32,
+        member: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        member.require_auth();
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let group = storage::group(&env, group_id)?;
+        let mut m = storage::member(&env, group_id, &member)?;
+        if amount > m.own_collateral || amount > collateral::excess(&group.params, &m) {
+            return Err(Error::InsufficientCollateral);
+        }
+        m.own_collateral -= amount;
+        collateral::assert_rule(&group.params, &m);
+        storage::set_member(&env, group_id, &member, &m);
+
+        token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
+            &env.current_contract_address(),
+            &member,
+            &amount,
+        );
+        events::CollateralWithdrawn {
+            group_id,
+            member,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
     // Okuma
     // ------------------------------------------------------------------
 
@@ -271,6 +371,24 @@ impl CommonFund {
 
     pub fn member(env: Env, group_id: u32, addr: Address) -> Result<Member, Error> {
         storage::member(&env, group_id, &addr)
+    }
+
+    /// Üyenin kalan borcu, yani tutması gereken asgari güvence.
+    pub fn required_collateral(env: Env, group_id: u32, member: Address) -> Result<i128, Error> {
+        let p = storage::group(&env, group_id)?.params;
+        Ok(collateral::required(
+            &p,
+            &storage::member(&env, group_id, &member)?,
+        ))
+    }
+
+    /// Üyenin güvence kaynakları ve kalan borcu.
+    pub fn coverage(env: Env, group_id: u32, member: Address) -> Result<Coverage, Error> {
+        let p = storage::group(&env, group_id)?.params;
+        Ok(collateral::coverage(
+            &p,
+            &storage::member(&env, group_id, &member)?,
+        ))
     }
 
     /// Şu anki turun son ödeme anı: `start_ts + (round + 1) × period_secs`.
@@ -350,6 +468,13 @@ fn validate_params(p: &GroupParams) -> Result<(), Error> {
             }
         }
     }
+    // Pot, ücret düşüldükten sonra potu alanın kalan borcunu her zaman
+    // karşılayabilmeli; ücret bir taksiti aşamaz.
+    for slot in 0..n {
+        if economics::slot_fee(p, slot) > p.installment {
+            return Err(Error::InvalidParams);
+        }
+    }
     Ok(())
 }
 
@@ -381,6 +506,9 @@ fn add_member(env: &Env, id: u32, mut group: Group, addr: &Address) -> Result<()
             slot: NO_SLOT,
             paid_rounds: 0,
             has_won: false,
+            own_collateral: 0,
+            guaranteed: 0,
+            withheld: 0,
         },
     );
     storage::set_group(env, id, &group);
