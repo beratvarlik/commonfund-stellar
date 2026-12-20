@@ -59,3 +59,12 @@ pub fn receives_reward(p: &GroupParams, slot: u32) -> bool {
         Mode::InterestFree => true,
     }
 }
+
+/// Potu alanın ücretinden kefillere gidecek toplam pay: ücret ×
+/// `guarantor_share_bps` × (kefillerin karşıladığı borç / kalan borç).
+pub fn guarantor_fee(p: &GroupParams, fee: i128, guaranteed: i128, debt: i128) -> i128 {
+    if p.mode != Mode::Standard || fee == 0 || guaranteed == 0 || debt == 0 {
+        return 0;
+    }
+    fee * p.guarantor_share_bps as i128 * guaranteed.min(debt) / (BPS_DENOMINATOR * debt)
+}

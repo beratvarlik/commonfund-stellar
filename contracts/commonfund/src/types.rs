@@ -7,6 +7,10 @@ pub const MAX_FEE_BPS: u32 = 2_000;
 pub const BPS_DENOMINATOR: i128 = 10_000;
 /// Henüz sıra seçmemiş üye.
 pub const NO_SLOT: u32 = u32::MAX;
+/// Bir üyeye kefil olabilecek en fazla adres.
+pub const MAX_GUARANTORS: u32 = 5;
+/// Bir adresin bütün gruplarda toplam kefillik limiti (10 000 USDC).
+pub const MAX_GUARANTEE_PER_ADDRESS: i128 = 10_000 * 10_000_000;
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -25,6 +29,10 @@ pub enum Error {
     CycleNotFinished = 11,
     InsufficientCollateral = 12,
     InvalidAmount = 13,
+    SelfGuarantee = 14,
+    TooManyGuarantors = 15,
+    GuaranteeLimit = 16,
+    NoGuarantee = 17,
 }
 
 /// Grubun ekonomik modu; kurulurken seçilir, değiştirilemez.
@@ -68,6 +76,9 @@ pub struct GroupParams {
     pub reward_weights: Vec<u32>,
     /// Faizsiz modda her pottan kesilen sabit hizmet bedeli.
     pub service_fee: i128,
+    /// Kefil kullanılan sıralarda ücretin kefillere giden oranı (baz puan).
+    /// Kefillerin kalan borcu karşılama oranıyla ölçeklenir.
+    pub guarantor_share_bps: u32,
 }
 
 #[contracttype]
@@ -105,6 +116,8 @@ pub struct Member {
     pub guaranteed: i128,
     /// Pottan bekletilen pay; her taksitle serbest kalır.
     pub withheld: i128,
+    /// Bu üyeye kefil olan adresler (en fazla `MAX_GUARANTORS`).
+    pub guarantors: Vec<Address>,
 }
 
 /// Bir üyenin güvence durumu. Kural: potu almışsa `total >= required`.

@@ -4,6 +4,7 @@ extern crate std;
 mod collateral;
 mod complete;
 mod group;
+mod guarantee;
 mod rounds;
 mod slots;
 
@@ -106,6 +107,7 @@ impl<'a> Setup<'a> {
             fee_bps,
             reward_weights,
             service_fee: 0,
+            guarantor_share_bps: 5_000,
         }
     }
 
@@ -123,6 +125,7 @@ impl<'a> Setup<'a> {
             fee_bps: zeros.clone(),
             reward_weights: zeros,
             service_fee,
+            guarantor_share_bps: 0,
         }
     }
 }

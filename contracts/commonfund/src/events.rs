@@ -83,3 +83,30 @@ pub struct CollateralWithdrawn {
     pub member: Address,
     pub amount: i128,
 }
+
+#[contractevent]
+pub struct Guaranteed {
+    #[topic]
+    pub group_id: u32,
+    pub borrower: Address,
+    pub guarantor: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct GuaranteeReleased {
+    #[topic]
+    pub group_id: u32,
+    pub borrower: Address,
+    pub guarantor: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct GuarantorRewarded {
+    #[topic]
+    pub group_id: u32,
+    pub borrower: Address,
+    pub guarantor: Address,
+    pub amount: i128,
+}

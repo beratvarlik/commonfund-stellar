@@ -196,13 +196,40 @@ impl CommonFund {
         collateral::assert_rule(&group.params, &w);
         storage::set_member(&env, group_id, &winner, &w);
 
-        group.fee_pool += fee;
+        // Kefiller ücretten, kefil oldukları tutar oranında pay alır.
+        let token = token::TokenClient::new(&env, &storage::usdc(&env));
+        let debt = collateral::required(&group.params, &w);
+        let to_guarantors = economics::guarantor_fee(&group.params, fee, w.guaranteed, debt);
+        if to_guarantors > 0 {
+            let mut paid = 0;
+            let count = w.guarantors.len();
+            for (i, g) in w.guarantors.iter().enumerate() {
+                let share = if i as u32 + 1 == count {
+                    to_guarantors - paid
+                } else {
+                    to_guarantors * storage::guarantee(&env, group_id, &winner, &g) / w.guaranteed
+                };
+                paid += share;
+                if share > 0 {
+                    token.transfer(&env.current_contract_address(), &g, &share);
+                    events::GuarantorRewarded {
+                        group_id,
+                        borrower: winner.clone(),
+                        guarantor: g,
+                        amount: share,
+                    }
+                    .publish(&env);
+                }
+            }
+        }
+
+        group.fee_pool += fee - to_guarantors;
         group.round += 1;
         group.paid_this_round = 0;
         storage::set_group(&env, group_id, &group);
         storage::bump_group(&env, group_id, &group);
 
-        token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
+        token.transfer(
             &env.current_contract_address(),
             &winner,
             &(payout - withheld),
@@ -362,6 +389,122 @@ impl CommonFund {
     }
 
     // ------------------------------------------------------------------
+    // Kefillik
+    // ------------------------------------------------------------------
+
+    /// `guarantor`, `borrower` için güvence kilitler. Kefil grubun üyesi
+    /// olmak zorunda değildir; kendine kefil olamaz.
+    pub fn guarantee(
+        env: Env,
+        group_id: u32,
+        guarantor: Address,
+        borrower: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        guarantor.require_auth();
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if guarantor == borrower {
+            return Err(Error::SelfGuarantee);
+        }
+        let group = storage::group(&env, group_id)?;
+        if group.status == Status::Completed {
+            return Err(Error::NotActive);
+        }
+        let mut m = storage::member(&env, group_id, &borrower)?;
+
+        let current = storage::guarantee(&env, group_id, &borrower, &guarantor);
+        if current == 0 {
+            if m.guarantors.len() >= MAX_GUARANTORS {
+                return Err(Error::TooManyGuarantors);
+            }
+            m.guarantors.push_back(guarantor.clone());
+        }
+        let total = storage::guarantee_total(&env, &guarantor) + amount;
+        if total > MAX_GUARANTEE_PER_ADDRESS {
+            return Err(Error::GuaranteeLimit);
+        }
+
+        let token = token::TokenClient::new(&env, &storage::usdc(&env));
+        token.transfer(&guarantor, env.current_contract_address(), &amount);
+        storage::set_guarantee(&env, group_id, &borrower, &guarantor, current + amount);
+        storage::set_guarantee_total(&env, &guarantor, total);
+        m.guaranteed += amount;
+
+        // Kefillik bekletilen payın yerini alabilir.
+        let released = collateral::release_withheld(&group.params, &mut m);
+        if released > 0 {
+            token.transfer(&env.current_contract_address(), &borrower, &released);
+        }
+        collateral::assert_rule(&group.params, &m);
+        storage::set_member(&env, group_id, &borrower, &m);
+        storage::bump_group(&env, group_id, &group);
+        events::Guaranteed {
+            group_id,
+            borrower,
+            guarantor,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Kefil, kalan borç kuralını bozmayacak kadar güvencesini geri alır.
+    /// Döngü kapandıysa tamamını alır. Serbest kalan tutarı döner.
+    pub fn release_guarantee(
+        env: Env,
+        group_id: u32,
+        guarantor: Address,
+        borrower: Address,
+    ) -> Result<i128, Error> {
+        guarantor.require_auth();
+        let group = storage::group(&env, group_id)?;
+        let mut m = storage::member(&env, group_id, &borrower)?;
+        let current = storage::guarantee(&env, group_id, &borrower, &guarantor);
+        if current == 0 {
+            return Err(Error::NoGuarantee);
+        }
+        let amount = if group.status == Status::Completed {
+            current
+        } else {
+            current.min(collateral::excess(&group.params, &m))
+        };
+        if amount == 0 {
+            return Err(Error::InsufficientCollateral);
+        }
+
+        storage::set_guarantee(&env, group_id, &borrower, &guarantor, current - amount);
+        storage::set_guarantee_total(
+            &env,
+            &guarantor,
+            storage::guarantee_total(&env, &guarantor) - amount,
+        );
+        m.guaranteed -= amount;
+        if current == amount {
+            if let Some(i) = m.guarantors.first_index_of(&guarantor) {
+                m.guarantors.remove(i);
+            }
+        }
+        collateral::assert_rule(&group.params, &m);
+        storage::set_member(&env, group_id, &borrower, &m);
+
+        token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
+            &env.current_contract_address(),
+            &guarantor,
+            &amount,
+        );
+        events::GuaranteeReleased {
+            group_id,
+            borrower,
+            guarantor,
+            amount,
+        }
+        .publish(&env);
+        Ok(amount)
+    }
+
+    // ------------------------------------------------------------------
     // Okuma
     // ------------------------------------------------------------------
 
@@ -389,6 +532,16 @@ impl CommonFund {
             &p,
             &storage::member(&env, group_id, &member)?,
         ))
+    }
+
+    /// `guarantor`'ın bu gruptaki `borrower` için kilitli kefilliği.
+    pub fn guarantee_of(env: Env, group_id: u32, borrower: Address, guarantor: Address) -> i128 {
+        storage::guarantee(&env, group_id, &borrower, &guarantor)
+    }
+
+    /// Adresin bütün gruplardaki toplam kefilliği (limit: `MAX_GUARANTEE_PER_ADDRESS`).
+    pub fn guarantee_total(env: Env, guarantor: Address) -> i128 {
+        storage::guarantee_total(&env, &guarantor)
     }
 
     /// Şu anki turun son ödeme anı: `start_ts + (round + 1) × period_secs`.
@@ -443,7 +596,7 @@ fn validate_params(p: &GroupParams) -> Result<(), Error> {
     let pot = p.installment * n as i128;
     match p.mode {
         Mode::Standard => {
-            if p.service_fee != 0 {
+            if p.service_fee != 0 || p.guarantor_share_bps as i128 > BPS_DENOMINATOR {
                 return Err(Error::InvalidParams);
             }
             let mut any_fee = false;
@@ -460,7 +613,10 @@ fn validate_params(p: &GroupParams) -> Result<(), Error> {
             }
         }
         Mode::InterestFree => {
-            if p.fee_bps.iter().any(|bps| bps != 0) || p.reward_weights.iter().any(|w| w != 0) {
+            if p.fee_bps.iter().any(|bps| bps != 0)
+                || p.reward_weights.iter().any(|w| w != 0)
+                || p.guarantor_share_bps != 0
+            {
                 return Err(Error::InvalidParams);
             }
             if p.service_fee < 0 || p.service_fee * BPS_DENOMINATOR > pot * MAX_FEE_BPS as i128 {
@@ -509,6 +665,7 @@ fn add_member(env: &Env, id: u32, mut group: Group, addr: &Address) -> Result<()
             own_collateral: 0,
             guaranteed: 0,
             withheld: 0,
+            guarantors: Vec::new(env),
         },
     );
     storage::set_group(env, id, &group);

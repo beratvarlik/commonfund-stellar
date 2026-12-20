@@ -22,6 +22,10 @@ pub enum DataKey {
     SlotClaims(u32, u32),
     /// (grup, sıra) → döngü başladığında sıranın kesin sahibi. Persistent.
     SlotOwner(u32, u32),
+    /// (grup, borçlu, kefil) → kilitli kefillik tutarı. Persistent.
+    Guarantee(u32, Address, Address),
+    /// Adres → bütün gruplardaki toplam kefillik. Persistent.
+    GuaranteeTotal(Address),
 }
 
 pub fn bump_instance(env: &Env) {
@@ -43,6 +47,16 @@ pub fn bump_group(env: &Env, id: u32, group: &Group) {
     bump_instance(env);
     bump(env, &DataKey::Group(id));
     for m in group.members.iter() {
+        if let Some(member) = env
+            .storage()
+            .persistent()
+            .get::<_, Member>(&DataKey::Member(id, m.clone()))
+        {
+            for g in member.guarantors.iter() {
+                bump(env, &DataKey::Guarantee(id, m.clone(), g.clone()));
+                bump(env, &DataKey::GuaranteeTotal(g));
+            }
+        }
         bump(env, &DataKey::Member(id, m));
     }
     for slot in 0..group.params.max_members {
@@ -123,4 +137,39 @@ pub fn set_slot_owner(env: &Env, id: u32, slot: u32, owner: &Address) {
     env.storage()
         .persistent()
         .set(&DataKey::SlotOwner(id, slot), owner);
+}
+
+pub fn guarantee(env: &Env, id: u32, borrower: &Address, guarantor: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Guarantee(id, borrower.clone(), guarantor.clone()))
+        .unwrap_or(0)
+}
+
+pub fn set_guarantee(env: &Env, id: u32, borrower: &Address, guarantor: &Address, amount: i128) {
+    let key = DataKey::Guarantee(id, borrower.clone(), guarantor.clone());
+    if amount == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &amount);
+    }
+}
+
+pub fn guarantee_total(env: &Env, addr: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::GuaranteeTotal(addr.clone()))
+        .unwrap_or(0)
+}
+
+pub fn set_guarantee_total(env: &Env, addr: &Address, amount: i128) {
+    let key = DataKey::GuaranteeTotal(addr.clone());
+    if amount == 0 {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &amount);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    }
 }
