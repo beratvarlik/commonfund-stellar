@@ -1,0 +1,14 @@
+{
+  "name": "commonfund",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter commonfund-client build && pnpm --filter web build",
+    "lint": "pnpm --filter web lint",
+    "client:build": "pnpm --filter commonfund-client build",
+    "deploy:testnet": "bash scripts/deploy-testnet.sh",
+    "demo:seed": "bash scripts/demo-seed.sh",
+    "keeper": "pnpm --filter web keeper"
+  }
+}

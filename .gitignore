@@ -19,3 +19,6 @@ out/
 Thumbs.db
 .idea/
 .vscode/
+
+# Üretilen JS paketleri
+dist/
