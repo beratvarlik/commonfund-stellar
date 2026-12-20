@@ -64,21 +64,18 @@ fn cycle_starts_when_every_slot_has_one_owner() {
 }
 
 #[test]
-fn conflicting_claims_block_start_until_resolved() {
+fn conflicting_claims_can_be_resolved_before_everyone_chooses() {
     let s = Setup::new();
     let (id, m) = s.form_group(&s.params(3));
 
     s.client.choose_slot(&id, &m[0], &0);
     s.client.choose_slot(&id, &m[1], &0);
-    s.client.choose_slot(&id, &m[2], &2);
-
-    // Herkes seçti ama 0. sırada iki talip var, 1. sıra boş.
-    assert_eq!(s.client.status(&id).status, Status::Forming);
     assert_eq!(s.client.slot_claims(&id, &0).len(), 2);
-    assert_eq!(s.client.slot_owner(&id, &0), None);
-
+    // Son üye seçmeden önce çakışma elle çözülebilir; kura gerekmez.
     s.client.choose_slot(&id, &m[1], &1);
+    s.client.choose_slot(&id, &m[2], &2);
     assert_eq!(s.client.status(&id).status, Status::Active);
+    assert_eq!(s.client.slot_owner(&id, &0), Some(m[0].clone()));
 }
 
 #[test]

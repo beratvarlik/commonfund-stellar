@@ -36,6 +36,13 @@ pub enum Error {
     NotLate = 18,
     InsufficientBuffer = 19,
     NotWinner = 20,
+    NotLottery = 21,
+    WindowClosed = 22,
+    NotContestant = 23,
+    BadReveal = 24,
+    LotteryPending = 25,
+    Frozen = 26,
+    AlreadyCommitted = 27,
 }
 
 /// Grubun ekonomik modu; kurulurken seçilir, değiştirilemez.
@@ -54,6 +61,8 @@ pub enum Mode {
 pub enum Status {
     /// Üyeler katılıyor ve sıra seçiyor.
     Forming,
+    /// Sıralar çakışıyor: commit-reveal kurası sürüyor, güvence çekimi donuk.
+    Lottery,
     /// Döngü sürüyor: taksitler ödeniyor, pot sırayla dağıtılıyor.
     Active,
     /// Bütün turlar bitti, depozitolar ve ücret havuzu dağıtıldı.
@@ -95,6 +104,8 @@ pub struct Group {
     pub chosen_count: u32,
     /// Döngünün başladığı an (Forming iken 0).
     pub start_ts: u64,
+    /// Kuranın açıldığı an (kura yoksa 0).
+    pub lottery_start: u64,
     /// Şu anki tur (0'dan başlar). `max_members` olduğunda bütün potlar dağıtılmıştır.
     pub round: u32,
     /// Bu turda taksitini ödemiş üye sayısı.

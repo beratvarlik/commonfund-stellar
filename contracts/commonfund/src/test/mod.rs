@@ -7,6 +7,7 @@ mod default;
 mod group;
 mod guarantee;
 mod liquidation;
+mod lottery;
 mod rounds;
 mod slots;
 

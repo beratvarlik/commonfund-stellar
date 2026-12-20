@@ -9,6 +9,7 @@ mod collateral;
 mod economics;
 mod events;
 mod liquidation;
+mod lottery;
 mod storage;
 mod types;
 
@@ -17,7 +18,7 @@ mod test;
 
 pub use types::*;
 
-use soroban_sdk::{contract, contractimpl, token, Address, Env, Vec};
+use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, Vec};
 
 #[contract]
 pub struct CommonFund;
@@ -53,6 +54,7 @@ impl CommonFund {
             members: Vec::new(&env),
             chosen_count: 0,
             start_ts: 0,
+            lottery_start: 0,
             round: 0,
             paid_this_round: 0,
             fee_pool: 0,
@@ -124,6 +126,51 @@ impl CommonFund {
     }
 
     // ------------------------------------------------------------------
+    // Commit-reveal kurası
+    // ------------------------------------------------------------------
+
+    /// Sırası çakışan üye `sha256(secret)` taahhüdünü verir.
+    pub fn commit(env: Env, group_id: u32, member: Address, hash: BytesN<32>) -> Result<(), Error> {
+        member.require_auth();
+        let group = lottery_group(&env, group_id)?;
+        lottery::check_commit(&env, &group)?;
+        let m = storage::member(&env, group_id, &member)?;
+        if !lottery::is_contestant(&env, group_id, m.slot) {
+            return Err(Error::NotContestant);
+        }
+        if storage::commitment(&env, group_id, &member).is_some() {
+            return Err(Error::AlreadyCommitted);
+        }
+        storage::set_commitment(&env, group_id, &member, &hash);
+        storage::bump_group(&env, group_id, &group);
+        events::Committed { group_id, member }.publish(&env);
+        Ok(())
+    }
+
+    /// Commit penceresi kapandıktan sonra sır açıklanır.
+    pub fn reveal(
+        env: Env,
+        group_id: u32,
+        member: Address,
+        secret: BytesN<32>,
+    ) -> Result<(), Error> {
+        member.require_auth();
+        let group = lottery_group(&env, group_id)?;
+        lottery::check_reveal(&env, &group)?;
+        let hash = storage::commitment(&env, group_id, &member).ok_or(Error::BadReveal)?;
+        let digest: BytesN<32> = env
+            .crypto()
+            .sha256(&soroban_sdk::Bytes::from_array(&env, &secret.to_array()))
+            .into();
+        if digest != hash {
+            return Err(Error::BadReveal);
+        }
+        storage::set_secret(&env, group_id, &member, &secret);
+        events::Revealed { group_id, member }.publish(&env);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
     // Taksit ve pot
     // ------------------------------------------------------------------
 
@@ -173,6 +220,27 @@ impl CommonFund {
     /// ücreti havuza ayırır ve bir sonraki tura geçer. Herkes çağırabilir;
     /// sonuç çağıranın kimliğine bağlı değildir.
     pub fn draw(env: Env, group_id: u32) -> Result<(), Error> {
+        let mut group = storage::group(&env, group_id)?;
+        if group.status == Status::Lottery {
+            // Kura: sıraları kesinleştirir ve döngüyü başlatır.
+            if !lottery::ready(&env, group_id, &group) {
+                return Err(Error::LotteryPending);
+            }
+            let owners = lottery::resolve(&env, group_id, &group);
+            for (slot, owner) in owners.iter().enumerate() {
+                let mut m = storage::member(&env, group_id, &owner)?;
+                m.slot = slot as u32;
+                storage::set_member(&env, group_id, &owner, &m);
+                let mut one = Vec::new(&env);
+                one.push_back(owner.clone());
+                storage::set_slot_claims(&env, group_id, slot as u32, &one);
+            }
+            events::LotteryDrawn { group_id }.publish(&env);
+            start_cycle(&env, group_id, &mut group, &owners);
+            storage::set_group(&env, group_id, &group);
+            storage::bump_group(&env, group_id, &group);
+            return Ok(());
+        }
         let mut group = active_group(&env, group_id)?;
         let n = group.params.max_members;
         if group.paid_this_round < n {
@@ -443,6 +511,9 @@ impl CommonFund {
             return Err(Error::InvalidAmount);
         }
         let group = storage::group(&env, group_id)?;
+        if group.status == Status::Lottery {
+            return Err(Error::Frozen);
+        }
         let mut m = storage::member(&env, group_id, &member)?;
         if amount > m.own_collateral || amount > collateral::excess(&group.params, &m) {
             return Err(Error::InsufficientCollateral);
@@ -537,6 +608,9 @@ impl CommonFund {
     ) -> Result<i128, Error> {
         guarantor.require_auth();
         let group = storage::group(&env, group_id)?;
+        if group.status == Status::Lottery {
+            return Err(Error::Frozen);
+        }
         let mut m = storage::member(&env, group_id, &borrower)?;
         let current = storage::guarantee(&env, group_id, &borrower, &guarantor);
         if current == 0 {
@@ -759,6 +833,14 @@ fn add_member(env: &Env, id: u32, mut group: Group, addr: &Address) -> Result<()
     Ok(())
 }
 
+fn lottery_group(env: &Env, id: u32) -> Result<Group, Error> {
+    let group = storage::group(env, id)?;
+    if group.status != Status::Lottery {
+        return Err(Error::NotLottery);
+    }
+    Ok(group)
+}
+
 /// Döngüsü süren ve henüz bütün potları dağıtılmamış grup.
 fn active_group(env: &Env, id: u32) -> Result<Group, Error> {
     let group = storage::group(env, id)?;
@@ -779,11 +861,23 @@ fn try_start(env: &Env, id: u32, group: &mut Group) {
     for slot in 0..n {
         let claims = storage::slot_claims(env, id, slot);
         if claims.len() != 1 {
-            // Çakışma var: sıralar commit-reveal kurasıyla çözülecek (Faz 3).
+            // Çakışma var: commit-reveal kurası açılır, güvence çekimi donar.
+            group.status = Status::Lottery;
+            group.lottery_start = env.ledger().timestamp();
+            events::LotteryOpened {
+                group_id: id,
+                commit_end: lottery::commit_end(group),
+                reveal_end: lottery::reveal_end(group),
+            }
+            .publish(env);
             return;
         }
         owners.push_back(claims.get_unchecked(0));
     }
+    start_cycle(env, id, group, &owners);
+}
+
+fn start_cycle(env: &Env, id: u32, group: &mut Group, owners: &Vec<Address>) {
     for (slot, owner) in owners.iter().enumerate() {
         storage::set_slot_owner(env, id, slot as u32, &owner);
     }

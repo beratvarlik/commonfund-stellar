@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, Env, Vec};
+use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 
 use crate::types::{Error, Group, Member};
 
@@ -26,6 +26,10 @@ pub enum DataKey {
     Guarantee(u32, Address, Address),
     /// Adres → bütün gruplardaki toplam kefillik. Persistent.
     GuaranteeTotal(Address),
+    /// (grup, üye) → kura taahhüdü sha256(secret). Persistent.
+    Commit(u32, Address),
+    /// (grup, üye) → açıklanan sır. Persistent.
+    Secret(u32, Address),
 }
 
 pub fn bump_instance(env: &Env) {
@@ -172,4 +176,28 @@ pub fn set_guarantee_total(env: &Env, addr: &Address, amount: i128) {
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
     }
+}
+
+pub fn commitment(env: &Env, id: u32, addr: &Address) -> Option<BytesN<32>> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Commit(id, addr.clone()))
+}
+
+pub fn set_commitment(env: &Env, id: u32, addr: &Address, hash: &BytesN<32>) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::Commit(id, addr.clone()), hash);
+}
+
+pub fn secret(env: &Env, id: u32, addr: &Address) -> Option<BytesN<32>> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Secret(id, addr.clone()))
+}
+
+pub fn set_secret(env: &Env, id: u32, addr: &Address, secret: &BytesN<32>) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::Secret(id, addr.clone()), secret);
 }

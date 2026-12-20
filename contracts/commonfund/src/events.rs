@@ -142,3 +142,31 @@ pub struct Prepaid {
     pub member: Address,
     pub amount: i128,
 }
+
+#[contractevent]
+pub struct LotteryOpened {
+    #[topic]
+    pub group_id: u32,
+    pub commit_end: u64,
+    pub reveal_end: u64,
+}
+
+#[contractevent]
+pub struct Committed {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+}
+
+#[contractevent]
+pub struct Revealed {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+}
+
+#[contractevent]
+pub struct LotteryDrawn {
+    #[topic]
+    pub group_id: u32,
+}
