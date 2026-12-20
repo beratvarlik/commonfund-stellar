@@ -30,3 +30,22 @@ pub struct CycleStarted {
     pub group_id: u32,
     pub start_ts: u64,
 }
+
+#[contractevent]
+pub struct InstallmentPaid {
+    #[topic]
+    pub group_id: u32,
+    pub round: u32,
+    pub member: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct PotPaid {
+    #[topic]
+    pub group_id: u32,
+    pub round: u32,
+    pub winner: Address,
+    pub payout: i128,
+    pub fee: i128,
+}

@@ -2,6 +2,7 @@
 extern crate std;
 
 mod group;
+mod rounds;
 mod slots;
 
 use crate::{CommonFund, CommonFundClient, GroupParams, Mode};

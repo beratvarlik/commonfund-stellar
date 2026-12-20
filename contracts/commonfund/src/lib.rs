@@ -121,6 +121,83 @@ impl CommonFund {
     }
 
     // ------------------------------------------------------------------
+    // Taksit ve pot
+    // ------------------------------------------------------------------
+
+    /// Üye bu turun taksitini öder. Her tur her üye tam bir taksit öder.
+    pub fn pay_installment(env: Env, group_id: u32, member: Address) -> Result<(), Error> {
+        member.require_auth();
+        let mut group = active_group(&env, group_id)?;
+        let mut m = storage::member(&env, group_id, &member)?;
+        if m.paid_rounds > group.round {
+            return Err(Error::AlreadyPaid);
+        }
+
+        let amount = group.params.installment;
+        token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
+            &member,
+            env.current_contract_address(),
+            &amount,
+        );
+        m.paid_rounds += 1;
+        group.paid_this_round += 1;
+
+        storage::set_member(&env, group_id, &member, &m);
+        storage::set_group(&env, group_id, &group);
+        storage::bump_group(&env, group_id, &group);
+        events::InstallmentPaid {
+            group_id,
+            round: group.round,
+            member,
+            amount,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Turu kapatır: bütün taksitler ödendiyse potu sıranın sahibine öder,
+    /// ücreti havuza ayırır ve bir sonraki tura geçer. Herkes çağırabilir;
+    /// sonuç çağıranın kimliğine bağlı değildir.
+    pub fn draw(env: Env, group_id: u32) -> Result<(), Error> {
+        let mut group = active_group(&env, group_id)?;
+        let n = group.params.max_members;
+        if group.paid_this_round < n {
+            return Err(Error::RoundNotFunded);
+        }
+
+        let round = group.round;
+        let winner = storage::slot_owner(&env, group_id, round).unwrap();
+        let pot = economics::pot(&group.params);
+        let fee = economics::slot_fee(&group.params, round);
+        let payout = pot - fee;
+
+        let mut w = storage::member(&env, group_id, &winner)?;
+        w.has_won = true;
+        storage::set_member(&env, group_id, &winner, &w);
+
+        group.fee_pool += fee;
+        group.round += 1;
+        group.paid_this_round = 0;
+        storage::set_group(&env, group_id, &group);
+        storage::bump_group(&env, group_id, &group);
+
+        token::TokenClient::new(&env, &storage::usdc(&env)).transfer(
+            &env.current_contract_address(),
+            &winner,
+            &payout,
+        );
+        events::PotPaid {
+            group_id,
+            round,
+            winner,
+            payout,
+            fee,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
     // Okuma
     // ------------------------------------------------------------------
 
@@ -130,6 +207,13 @@ impl CommonFund {
 
     pub fn member(env: Env, group_id: u32, addr: Address) -> Result<Member, Error> {
         storage::member(&env, group_id, &addr)
+    }
+
+    /// Şu anki turun son ödeme anı: `start_ts + (round + 1) × period_secs`.
+    /// Ek süre (`grace_secs`) bunun üzerine eklenir.
+    pub fn round_due(env: Env, group_id: u32) -> Result<u64, Error> {
+        let g = active_group(&env, group_id)?;
+        Ok(g.start_ts + (g.round as u64 + 1) * g.params.period_secs)
     }
 
     /// Bir sırayı isteyen üyeler (döngü başlamadan önce çakışmaları gösterir).
@@ -245,6 +329,15 @@ fn add_member(env: &Env, id: u32, mut group: Group, addr: &Address) -> Result<()
     }
     .publish(env);
     Ok(())
+}
+
+/// Döngüsü süren ve henüz bütün potları dağıtılmamış grup.
+fn active_group(env: &Env, id: u32) -> Result<Group, Error> {
+    let group = storage::group(env, id)?;
+    if group.status != Status::Active || group.round >= group.params.max_members {
+        return Err(Error::NotActive);
+    }
+    Ok(group)
 }
 
 /// Bütün koltuklar dolmuş, herkes sıra seçmiş ve her sıranın tek talibi varsa
