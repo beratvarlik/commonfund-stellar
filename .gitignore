@@ -1,0 +1,21 @@
+# Rust / Soroban
+target/
+**/test_snapshots/
+.stellar/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+.vercel/
+
+# Ortam
+.env
+.env.*
+!.env.example
+
+# Editör / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
