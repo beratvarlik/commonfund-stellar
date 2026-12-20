@@ -33,6 +33,9 @@ pub enum Error {
     TooManyGuarantors = 15,
     GuaranteeLimit = 16,
     NoGuarantee = 17,
+    NotLate = 18,
+    InsufficientBuffer = 19,
+    NotWinner = 20,
 }
 
 /// Grubun ekonomik modu; kurulurken seçilir, değiştirilemez.
@@ -98,6 +101,9 @@ pub struct Group {
     pub paid_this_round: u32,
     /// Toplanan ücret / hizmet bedeli; döngü sonunda dağıtılır.
     pub fee_pool: i128,
+    /// Potu almamış temerrütçülerin taksitleri için likit tampondan
+    /// kullanılan tutar; onların potundan geri alınır.
+    pub buffer_used: i128,
 }
 
 #[contracttype]
@@ -118,6 +124,10 @@ pub struct Member {
     pub withheld: i128,
     /// Bu üyeye kefil olan adresler (en fazla `MAX_GUARANTORS`).
     pub guarantors: Vec<Address>,
+    /// Tahsil edilen (kaçırılan) taksit sayısı.
+    pub missed: u32,
+    /// Tampondan karşılanan, potundan düşülecek borç.
+    pub arrears: i128,
 }
 
 /// Bir üyenin güvence durumu. Kural: potu almışsa `total >= required`.

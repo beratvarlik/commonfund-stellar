@@ -110,3 +110,35 @@ pub struct GuarantorRewarded {
     pub guarantor: Address,
     pub amount: i128,
 }
+
+#[contractevent]
+pub struct GuarantorCharged {
+    #[topic]
+    pub group_id: u32,
+    pub borrower: Address,
+    pub guarantor: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+pub struct Liquidated {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+    pub round: u32,
+    /// Güvencelerden ya da depozitodan tahsil edilen.
+    pub collected: i128,
+    /// Tampondan karşılanan, üyenin potundan düşülecek kısım.
+    pub arrears: i128,
+    pub penalty: i128,
+    pub caller: Address,
+    pub reward: i128,
+}
+
+#[contractevent]
+pub struct Prepaid {
+    #[topic]
+    pub group_id: u32,
+    pub member: Address,
+    pub amount: i128,
+}

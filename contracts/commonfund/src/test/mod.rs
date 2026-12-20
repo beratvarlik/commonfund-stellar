@@ -5,6 +5,7 @@ mod collateral;
 mod complete;
 mod group;
 mod guarantee;
+mod liquidation;
 mod rounds;
 mod slots;
 
@@ -77,6 +78,22 @@ impl<'a> Setup<'a> {
             self.client.choose_slot(&id, m, &(i as u32));
         }
         (id, members)
+    }
+
+    /// Bütün üyeler bu turun taksitini öder (`skip` hariç).
+    pub fn pay_all_except(&self, id: u32, members: &[Address], skip: &[&Address]) {
+        for m in members {
+            if !skip.contains(&m) {
+                self.client.pay_installment(&id, m);
+            }
+        }
+    }
+
+    /// Zamanı şu anki turun son ödeme tarihi + ek süre sonrasına taşır.
+    pub fn pass_grace(&self, id: u32) {
+        use soroban_sdk::testutils::Ledger;
+        let due = self.client.round_due(&id);
+        self.env.ledger().set_timestamp(due + GRACE + 1);
     }
 
     /// Dokümandaki örneğe benzeyen standart parametreler: 1. sıra %4,

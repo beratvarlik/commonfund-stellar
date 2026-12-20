@@ -8,6 +8,7 @@
 mod collateral;
 mod economics;
 mod events;
+mod liquidation;
 mod storage;
 mod types;
 
@@ -55,6 +56,7 @@ impl CommonFund {
             round: 0,
             paid_this_round: 0,
             fee_pool: 0,
+            buffer_used: 0,
         };
         events::GroupCreated {
             group_id: id,
@@ -181,11 +183,15 @@ impl CommonFund {
         let winner = storage::slot_owner(&env, group_id, round).unwrap();
         let pot = economics::pot(&group.params);
         let fee = economics::slot_fee(&group.params, round);
-        let payout = pot - fee;
+        let mut w = storage::member(&env, group_id, &winner)?;
+        // Tampondan karşılanan taksitler potundan geri alınır.
+        let arrears = w.arrears;
+        group.buffer_used -= arrears;
+        w.arrears = 0;
+        let payout = pot - fee - arrears;
 
         // Kalan borç kuralı: kendi kasası + kefiller yetmezse eksik kısım
         // pottan bekletilir.
-        let mut w = storage::member(&env, group_id, &winner)?;
         w.has_won = true;
         let shortfall = collateral::required(&group.params, &w) - collateral::total(&w);
         let withheld = shortfall.clamp(0, payout);
@@ -225,7 +231,13 @@ impl CommonFund {
 
         group.fee_pool += fee - to_guarantors;
         group.round += 1;
+        // Erken kapama yapanlar sonraki turları önceden ödemiştir.
         group.paid_this_round = 0;
+        for a in group.members.iter() {
+            if storage::member(&env, group_id, &a)?.paid_rounds > group.round {
+                group.paid_this_round += 1;
+            }
+        }
         storage::set_group(&env, group_id, &group);
         storage::bump_group(&env, group_id, &group);
 
@@ -244,6 +256,71 @@ impl CommonFund {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Son ödeme tarihi ve ek süre geçmiş taksiti güvencelerden tahsil eder,
+    /// %10 ceza uygular. Herkes çağırabilir; cezanın bir kısmı `caller`
+    /// adresine ödül olarak gider. Grup kesintisiz devam eder.
+    pub fn liquidate_missed(
+        env: Env,
+        group_id: u32,
+        member: Address,
+        caller: Address,
+    ) -> Result<(), Error> {
+        let mut group = active_group(&env, group_id)?;
+        let out = liquidation::liquidate(&env, group_id, &mut group, &member, &caller)?;
+        storage::set_group(&env, group_id, &group);
+        storage::bump_group(&env, group_id, &group);
+        events::Liquidated {
+            group_id,
+            member,
+            round: group.round,
+            collected: out.collected,
+            arrears: out.arrears,
+            penalty: out.penalty,
+            caller,
+            reward: out.reward,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Erken kapama: potu almış üye kalan bütün taksitlerini tek seferde
+    /// öder; kalan borcu sıfırlanır ve güvenceleri serbest kalır.
+    pub fn prepay_all(env: Env, group_id: u32, member: Address) -> Result<i128, Error> {
+        member.require_auth();
+        let mut group = active_group(&env, group_id)?;
+        let mut m = storage::member(&env, group_id, &member)?;
+        if !m.has_won {
+            return Err(Error::NotWinner);
+        }
+        let n = group.params.max_members;
+        let amount = (n - m.paid_rounds) as i128 * group.params.installment;
+        if amount == 0 {
+            return Err(Error::AlreadyPaid);
+        }
+        if m.paid_rounds == group.round {
+            group.paid_this_round += 1;
+        }
+        m.paid_rounds = n;
+
+        let token = token::TokenClient::new(&env, &storage::usdc(&env));
+        token.transfer(&member, env.current_contract_address(), &amount);
+        let released = collateral::release_withheld(&group.params, &mut m);
+        if released > 0 {
+            token.transfer(&env.current_contract_address(), &member, &released);
+        }
+        collateral::assert_rule(&group.params, &m);
+        storage::set_member(&env, group_id, &member, &m);
+        storage::set_group(&env, group_id, &group);
+        storage::bump_group(&env, group_id, &group);
+        events::Prepaid {
+            group_id,
+            member,
+            amount,
+        }
+        .publish(&env);
+        Ok(amount)
     }
 
     /// Bütün potlar dağıtıldıktan sonra döngüyü kapatır: ücret havuzunu
@@ -666,6 +743,8 @@ fn add_member(env: &Env, id: u32, mut group: Group, addr: &Address) -> Result<()
             guaranteed: 0,
             withheld: 0,
             guarantors: Vec::new(env),
+            missed: 0,
+            arrears: 0,
         },
     );
     storage::set_group(env, id, &group);
