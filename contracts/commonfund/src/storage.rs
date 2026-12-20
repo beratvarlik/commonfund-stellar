@@ -1,6 +1,6 @@
 use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 
-use crate::types::{Error, Group, GuaranteePos, Member};
+use crate::types::{Error, Group, GuaranteePos, Member, Reputation};
 
 /// Ledger kapanış süresi ~5 sn → 1 gün ≈ 17 280 ledger.
 pub const DAY_IN_LEDGERS: u32 = 17_280;
@@ -32,6 +32,8 @@ pub enum DataKey {
     Commit(u32, Address),
     /// (grup, üye) → açıklanan sır. Persistent.
     Secret(u32, Address),
+    /// Adres → Güven Pasaportu. Persistent.
+    Reputation(Address),
 }
 
 pub fn bump_instance(env: &Env) {
@@ -232,4 +234,19 @@ pub fn set_secret(env: &Env, id: u32, addr: &Address, secret: &BytesN<32>) {
     env.storage()
         .persistent()
         .set(&DataKey::Secret(id, addr.clone()), secret);
+}
+
+pub fn reputation(env: &Env, addr: &Address) -> Reputation {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Reputation(addr.clone()))
+        .unwrap_or_default()
+}
+
+pub fn set_reputation(env: &Env, addr: &Address, rep: &Reputation) {
+    let key = DataKey::Reputation(addr.clone());
+    env.storage().persistent().set(&key, rep);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }

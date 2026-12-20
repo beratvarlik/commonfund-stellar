@@ -10,6 +10,7 @@ mod liquidation;
 mod lottery;
 #[path = "../../../mock-vault/src/contract.rs"]
 mod mock_vault;
+mod reputation;
 mod rounds;
 mod slots;
 mod vault;

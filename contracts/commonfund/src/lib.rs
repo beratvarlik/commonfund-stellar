@@ -204,6 +204,13 @@ impl CommonFund {
             env.current_contract_address(),
             &amount,
         );
+        // Güven Pasaportu: potu aldıktan sonra vadesinde ödenen borç.
+        let due = group.start_ts + (group.round as u64 + 1) * group.params.period_secs;
+        if m.has_won && env.ledger().timestamp() <= due {
+            let mut rep = storage::reputation(&env, &member);
+            rep.on_time_repaid += amount;
+            storage::set_reputation(&env, &member, &rep);
+        }
         m.paid_rounds += 1;
         group.paid_this_round += 1;
 
@@ -398,6 +405,9 @@ impl CommonFund {
 
         let token = token::TokenClient::new(&env, &storage::usdc(&env));
         token.transfer(&member, env.current_contract_address(), &amount);
+        let mut rep = storage::reputation(&env, &member);
+        rep.on_time_repaid += amount;
+        storage::set_reputation(&env, &member, &rep);
         let released = collateral::release_withheld(&group, &mut m);
         if released > 0 {
             token.transfer(&env.current_contract_address(), &member, &released);
@@ -467,6 +477,11 @@ impl CommonFund {
             m.own_collateral = 0;
             m.withheld = 0;
             storage::set_member(&env, group_id, &owner, &m);
+            if m.missed == 0 {
+                let mut rep = storage::reputation(&env, &owner);
+                rep.cycles_completed += 1;
+                storage::set_reputation(&env, &owner, &rep);
+            }
 
             let amount = reward + refund;
             if amount > 0 {
@@ -743,6 +758,12 @@ impl CommonFund {
     /// Adresin bütün gruplardaki toplam kefilliği (limit: `MAX_GUARANTEE_PER_ADDRESS`).
     pub fn guarantee_total(env: Env, guarantor: Address) -> i128 {
         storage::guarantee_total(&env, &guarantor)
+    }
+
+    /// Güven Pasaportu: tamamlanan döngüler, zamanında ödenen borç ve
+    /// temerrüt sayısı.
+    pub fn reputation(env: Env, addr: Address) -> Reputation {
+        storage::reputation(&env, &addr)
     }
 
     /// Şu anki turun son ödeme anı: `start_ts + (round + 1) × period_secs`.

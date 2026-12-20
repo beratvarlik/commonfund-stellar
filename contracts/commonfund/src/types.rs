@@ -187,3 +187,15 @@ pub struct SlotQuote {
     /// Döngü sonunda ücret havuzundan bu sıraya düşecek pay.
     pub expected_reward: i128,
 }
+
+/// Güven Pasaportu: adrese bağlı, devredilemez itibar kaydı.
+#[contracttype]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Reputation {
+    /// Temerrütsüz tamamlanan döngü sayısı.
+    pub cycles_completed: u32,
+    /// Pot alındıktan sonra zamanında ödenen borç hacmi.
+    pub on_time_repaid: i128,
+    /// Toplam temerrüt sayısı (sıfırlanmaz).
+    pub defaults: u32,
+}

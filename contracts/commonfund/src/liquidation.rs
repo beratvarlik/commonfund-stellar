@@ -120,6 +120,13 @@ pub fn liquidate(
     }
     m.paid_rounds += 1;
     m.missed += 1;
+
+    // Güven Pasaportu: temerrüt itibarı sıfırlar.
+    let mut rep = storage::reputation(env, addr);
+    rep.defaults += 1;
+    rep.cycles_completed = 0;
+    rep.on_time_repaid = 0;
+    storage::set_reputation(env, addr, &rep);
     group.paid_this_round += 1;
 
     // 2) Ceza: depozito, sonra kuralı bozmayacak fazla güvence. Tahsil
